@@ -1,0 +1,78 @@
+#!/bin/bash
+
+# ===================================================
+# ollama-rocm
+# Wrapper for Ollama with automatic ROCm compatibility.
+#
+# Author : Lysissss-Official
+# Created: 2026-06-19
+# ===================================================
+
+# 已经有 serve 就不用启动
+if ! ollama list >/dev/null 2>&1; then
+    # 检测 rocminfo
+    override=""
+
+    if command -v rocminfo >/dev/null 2>&1; then
+        gfx=$(rocminfo 2>/dev/null | awk '/Name: *gfx[0-9]+/{print $2; exit}')
+        printf "[Info]\tDetected rocminfo. HSA agent name: %s\n" "$gfx"
+    else
+        gfx=""
+        printf "[Warning]\tNot detected rocminfo. ROCm env override skipped.\n"
+    fi
+
+    # override 类型检测
+    case "$gfx" in
+        gfx1032)
+            override="10.3.1"
+            ;;
+        *)
+            ;;
+    esac
+
+    # 启动服务
+    if [[ -n "$override" ]]; then
+        printf "[Info]\tUsing HSA_OVERRIDE_GFX_VERSION=%s.\n" "$override"
+        HSA_OVERRIDE_GFX_VERSION="$override" \
+            nohup ollama serve </dev/null >/dev/null 2>&1 &
+    else
+        printf "[Info]\tUsing default environment.\n"
+        nohup ollama serve </dev/null >/dev/null 2>&1 &
+    fi
+
+    # 等待服务启动
+    retry=0
+    # 最大等待 100 秒
+    interval=0.2
+    max_try=500
+
+    until ollama list >/dev/null 2>&1; do
+        if (( retry >= max_try )); then
+            timeout=$(awk -v i="$interval" -v n="$max_try" 'BEGIN { printf "%.1f", i * n }')
+            printf "\r\033[K[Error]\tService startup timed out after %s seconds.\n" "$timeout"
+            exit 2
+        fi
+	case "$((retry % 4))" in
+            0)
+                printf "\r\033[K[%03d]Starting Service" "$retry"
+                ;;
+            1)
+                printf "\r\033[K[%03d]Starting Service." "$retry"
+                ;;
+            2)
+                printf "\r\033[K[%03d]Starting Service.." "$retry"
+                ;;
+            3)
+                printf "\r\033[K[%03d]Starting Service..." "$retry"
+                ;;
+        esac
+        sleep "$interval"
+        ((retry++))
+    done
+    printf "\r\033[K"
+    printf "[Info]\tOllama service started.\n"
+else
+    printf "[Info]\tOllama service already running.\n"
+fi
+
+exec ollama "$@"
